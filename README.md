@@ -16,7 +16,7 @@ anything it can't fix, with logs scrubbed of usernames/hostnames.
 
 ## Install
 
-    sudo ./install.sh          # copies cleric to /usr/local/bin and spells to /usr/local/lib/cleric.d
+    sudo ./install.sh          # cleric -> /usr/local/bin, spells -> /usr/local/lib/cleric.d
 
 Or run in place: `./cleric` from the repo root.
 
@@ -30,9 +30,26 @@ automatically part of "everything" — no registration. Each spell declares:
     REQUIRES="tool1 tool2"     # optional: spell skipped if a tool is missing
     run_check()                # sets SEVERITY=ok|warn|fail and FINDINGS
     try_fix()                  # optional, safe fixes only
+### Built-in spells
 
-Universal spells (work anywhere): boot, fs, keyring, wm.
-Distro-specific spells auto-skip on other distros: portage (Gentoo).
+Universal (run on any distro, degrading gracefully when a tool is absent):
+- `boot` — failed units (systemd + OpenRC fallback), kernel image/modules,
+  boot-time journal errors
+- `fs` — disk space (>=90% full), btrfs device stats (btrfs roots only)
+- `keyring` — keyring/wallet daemon presence + secret-tool round-trip
+- `wm` — compositor crash-loop detection (journald or /var/log fallback)
+- `update` — reboot-required hints, running vs newest kernel staleness
+- `storage` — SMART health, degraded mdraid, inactive LVM volumes
+
+Package-manager families (auto-skip on other distros via `REQUIRES`):
+- `portage` — Gentoo/Nethix: make.conf syntax, @world resolution, binhost index
+- `pacman` — Arch/CachyOS/EndeavourOS/Manjaro: db lock, db sanity, keyring
+- `apt` — Debian/Ubuntu/Mint/Pop!_OS: dpkg audit, stale locks, broken deps
+- `dnf` — Fedora/RHEL (plus zypper fallback): rpm db, stale lock, dep check
+
+On a given machine only the spells matching that distro actually run; the
+rest are skipped with a notice. A bare `cleric` scan covers every family
+without erroring anywhere.
 
 ## Safety rules
 
@@ -49,8 +66,8 @@ Copy `cleric.conf.example` to `/etc/cleric.conf`:
     SCRUB_USERNAMES="yes"
     SAFE_FIXES=""                     # empty = all spells may fix
 
-Root is recommended for a full scan (journal access); non-root runs a
-reduced read-only scan.
+Root is recommended for a full scan (journal access, smartctl, package dbs);
+non-root runs a reduced read-only scan.
 
 ## License
 
