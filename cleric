@@ -25,7 +25,7 @@
 # non-root runs a reduced read-only scan.
 set -uo pipefail
 
-VERSION="0.1.0"
+VERSION="0.2.0"
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # Prefer installed spell dir, fall back to repo-local (run in place)
 if [[ -d /usr/local/lib/cleric.d ]]; then
@@ -41,6 +41,7 @@ ISSUE_LABEL="cleric"
 SCRUB_USERNAMES="yes"                   # strip usernames/hostname from reports
 # Categories whose try_fix is considered SAFE. Empty/unset = all spells may fix.
 SAFE_FIXES=""
+RUNEBAR="yes"                          # set to "no" in cleric.conf for a plain scan
 
 [[ -f "$CONF_FILE" ]] && source "$CONF_FILE"
 
@@ -58,6 +59,16 @@ else
     warn()     { printf "  !!  %s\n" "$*"; }
     err()      { printf "  XX  %s\n" "$*"; }
 fi
+
+# --- rune progress bar (the caster) ---
+rb_source="$SCRIPT_DIR/runebar.sh"
+[[ -f "/usr/local/lib/cleric/runebar.sh" ]] && rb_source="/usr/local/lib/cleric/runebar.sh"
+HAVE_RUNEBAR=0
+if [[ "$RUNEBAR" == "yes" && -f "$rb_source" ]]; then
+    source "$rb_source"
+    HAVE_RUNEBAR=1
+fi
+rb_update() { (( HAVE_RUNEBAR )) && rb_cast "$1" "$2" "$3"; }
 
 FIX_MODE=0; YES=0; REPORT_ONLY=0; CATEGORY=""
 declare -a ISSUE_DRAFTS=()
@@ -81,18 +92,19 @@ while [[ $# -gt 0 ]]; do
         --fix) FIX_MODE=1 ;;
         --yes|-y) YES=1 ;;
         --report) REPORT_ONLY=1 ;;
+        --no-bar) RUNEBAR="no" ;;
         --category) shift; CATEGORY="${1:-}" ;;
         --list)
             shopt -s nullglob
             for f in "$SPELLS_DIR"/*.sh; do
-                NAME=""; DESCRIPTION=""; REQUIRES=""
+                NAME=""; DESCRIPTION=""; REQUIRES=""; missing=""
                 source "$f"
                 if [[ -n "$REQUIRES" ]]; then
                     local_missing=""
                     for t in $REQUIRES; do
                         command -v "$t" >/dev/null 2>&1 || local_missing=1
                     done
-                    [[ -n "$local_missing" ]] && missing=" [needs: $REQUIRES]" || missing=""
+                    [[ -n "$local_missing" ]] && missing=" [needs: $REQUIRES]"
                 fi
                 printf '%-14s %s%s\n' "$NAME" "$DESCRIPTION" "$missing"
                 NAME=""; DESCRIPTION=""
@@ -142,6 +154,18 @@ $body")
     return 1
 }
 
+# --- count runnable spells first (so the bar knows the total) ---
+shopt -s nullglob
+ALL_SPELLS=("$SPELLS_DIR"/*.sh)
+shopt -u nullglob
+TOTAL=${#ALL_SPELLS[@]}
+if [[ -n "$CATEGORY" ]]; then
+    TOTAL=$(printf '%s\n' "${ALL_SPELLS[@]}" | grep -c "${CATEGORY}\.sh$" || true)
+    (( TOTAL == 0 )) && { err "no spell named '$CATEGORY' found"; exit 1; }
+fi
+(( TOTAL == 0 )) && { err "no spells found in $SPELLS_DIR"; exit 1; }
+DONE_COUNT=0
+
 # --- run every spell ---
 RAN_ANY=0
 say "distro: $DISTRO"
@@ -174,6 +198,9 @@ for spell in "$SPELLS_DIR"/*.sh; do
 
     SEVERITY="ok"; FINDINGS=""
     run_check
+
+    DONE_COUNT=$((DONE_COUNT + 1))
+    rb_update "$DONE_COUNT" "$TOTAL" "$NAME"
 
     case "$SEVERITY" in
         ok)   [[ -n "$FINDINGS" ]] && ok "$FINDINGS" || ok "no issues" ;;
@@ -209,7 +236,6 @@ $(scrub "$(uname -a)")" || true
             fi
         else
             err "no known fix for: $FINDINGS"
-            if [[ $REPORT_ONLY -eq 1 || -z "${FORCE_ISSUES:-}" ]]; then :; fi
             file_issue "cleric: $NAME check failed: $FINDINGS" \
 "Cleric category: $NAME
 Severity: $SEVERITY
@@ -232,6 +258,7 @@ shopt -u nullglob
 (( RAN_ANY )) || { err "no runnable spells found in $SPELLS_DIR"; exit 1; }
 
 # --- summary ---
+(( HAVE_RUNEBAR )) && rb_finale "$TOTAL"
 say "cleric scan complete."
 if (( ${#ISSUE_DRAFTS[@]} )); then
     warn "${#ISSUE_DRAFTS[@]} unfiled issue draft(s) (gh unavailable or no GITHUB_REPO):"
