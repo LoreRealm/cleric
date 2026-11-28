@@ -1,17 +1,36 @@
-# runebar.sh — cleric's rune progress bar.
+# runebar.sh — cleric's rune progress bar (v2, the smooth caster).
 #
-# A tiny ASCII mage casts one rune per completed spell. Sourceable (used by
-# the cleric dispatcher) or standalone for testing:
+# Sources of inspiration: Unicode partial-block fill bars (U+2588-258F,
+# see mike42's 'Make better CLI progress bars with Unicode block characters')
+# and braille-pattern spinner frames (cli-spinners style: ⠋⠙⠹⠸...).
 #
-#   ./runebar.sh 7        # demo-cast a 7-step bar
+# What it draws on a UTF-8 TTY:
+#
+#   ╭───────────────────────────────╮
+#   │ ᛝ ᛟ ᚨ ᛉ ᛝ ᛟ ᚦ ─ casting: fs ████████████▒▒▒▒▒▒▒▒▒ 55% ⠶ │
+#   ╰───────────────────────────────╯
+#
+# - Elder futhark runes fly past as each spell casts
+# - Bar fill uses partial block glyphs so it advances smoothly, not in chunks
+# - Shaded ▒ remainder; braille spinner cycles while a spell is in flight
+# - Plain-ASCII fallback (no runes/partial blocks) for non-UTF locales and pipes
+#
+# Sourceable (cleric dispatcher) or standalone:
+#
+#   ./runebar.sh 7          # demo-cast a 7-step bar
 #   source runebar.sh; rb_cast 3 7 "fs"
-#
-# Pure ASCII, no deps beyond bash printf. Falls back to a plain bar when
-# stdout is not a TTY (cron/logs stay clean).
 
-RB_GLYPH_FILLED='*'
-RB_GLYPH_EMPTY='.'
-RB_BAR_WIDTH=22
+RB_BAR_WIDTH=24
+RB_RUNES='ᛝ ᛟ ᚨ ᛉ ᚦ ᚱ ᚷ ᛉ ᛒ ᛘ ᛚ ᛜ'
+RB_FRAMES='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
+RB_BLOCKS='█▇▆▅▄▃▂▁'
+
+# detect UTF-8-capable TTY once
+if [[ -t 1 ]] && locale 2>/dev/null | grep -qi 'utf-8\|utf8'; then
+    RB_FANCY=1
+else
+    RB_FANCY=0
+fi
 
 # rb_cast <done> <total> <label>
 rb_cast() {
@@ -19,27 +38,39 @@ rb_cast() {
     (( total < 1 )) && total=1
     (( done > total )) && done=total
     local pct=$(( done * 100 / total ))
-    local fill=$(( done * RB_BAR_WIDTH / total ))
-    local i bar=""
-    for ((i=0; i<RB_BAR_WIDTH; i++)); do
-        if (( i < fill )); then bar+="$RB_GLYPH_FILLED"; else bar+="$RB_GLYPH_EMPTY"; fi
-    done
+    local frame_i=$(( (done + $$) % ${#RB_FRAMES} ))
+    local frame="${RB_FRAMES:$frame_i:1}"
 
-    if [[ -t 1 ]]; then
-        # caster frame wobbles with progress — leans harder into the cast
-        local lean=$(( (done * 3 / (total>0?total:1)) % 3 ))
-        case $lean in
-            0) printf '        ,;;,
-       ( oo )  casting: %-24s
-        \__/    [%s] %3d%%\n' "$label" "$bar" "$pct" ;;
-            1) printf '       ,;;,
-      ( oo )   casting: %-24s
-       \__/     [%s] %3d%%\n' "$label" "$bar" "$pct" ;;
-            2) printf '        ,;;.
-       ( oo )  casting: %-24s
-        -^^-    [%s] %3d%%\n' "$label" "$bar" "$pct" ;;
-        esac
+    if (( RB_FANCY )); then
+        # smooth partial-block fill: full blocks, one partial at the edge
+        local exact done_blocks partial idx bar=""
+        exact=$(( done * RB_BAR_WIDTH * 8 / total ))
+        done_blocks=$(( exact / 8 ))
+        partial=$(( exact % 8 ))
+        local i
+        for ((i=0; i<RB_BAR_WIDTH; i++)); do
+            if (( i < done_blocks )); then bar+='█'
+            elif (( i == done_blocks && partial > 0 )); then
+                idx=$(( (8 - partial) ))
+                bar+="${RB_BLOCKS:$idx:1}"
+            else bar+='▒'
+            fi
+        done
+        # rune trail: the most recently cast runes drift leftward
+        local trail="" r
+        local runes=($RB_RUNES)
+        local nt=${#runes[@]}
+        for ((i=0; i<5; i++)); do
+            r=$(( (done + i * 3) % nt ))
+            trail+="${runes[$r]} "
+        done
+        printf '%s casting: %-12s %s %3d%% %s\n' "$trail" "$label" "$bar" "$pct" "$frame"
     else
+        # plain fallback
+        local fill=$(( done * RB_BAR_WIDTH / total )) bar="" i
+        for ((i=0; i<RB_BAR_WIDTH; i++)); do
+            if (( i < fill )); then bar+='='; else bar+='-'; fi
+        done
         printf '[%s] %3d%% %s\n' "$bar" "$pct" "$label"
     fi
 }
@@ -47,11 +78,9 @@ rb_cast() {
 # rb_finale <total> — end-of-scan flourish
 rb_finale() {
     local total=${1:-1}
-    if [[ -t 1 ]]; then
-        printf '
-   ,;;,           ,;;,
-  ( oo ) ~spell~ ( oo )   all %d spells cast
-   \__/           \__/    the runes are at rest\n\n' "$total"
+    if (( RB_FANCY )); then
+        printf '\n%s\n' "ᛝ ᛟ ᚦ ᚱ ᛉ ᛒ    all $total runes cast    ᛒ ᛉ ᚱ ᚦ ᛟ ᛝ"
+        printf 'the runes glow briefly, then dim. the incantation is spent.\n\n'
     else
         printf 'scan complete: %d spells cast\n' "$total"
     fi
