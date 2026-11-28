@@ -1,6 +1,6 @@
-#!/usr/bin/env bash
 # install.sh — install cleric universally.
-# Copies the dispatcher to /usr/local/bin and spells to /usr/local/lib/cleric.d.
+# Copies the dispatcher to /usr/local/bin, runes to /usr/local/lib/cleric,
+# and spells to /usr/local/lib/cleric.d.
 # Run: sudo ./install.sh   (chmod +x install.sh first)
 set -euo pipefail
 
@@ -8,12 +8,14 @@ set -euo pipefail
 
 BIN=/usr/local/bin/cleric
 LIBDIR=/usr/local/lib/cleric.d
+RUNEDIR=/usr/local/lib/cleric
 
 install -Dm755 cleric "$BIN"
-mkdir -p "$LIBDIR"
+mkdir -p "$LIBDIR" "$RUNEDIR"
 for f in cleric.d/*.sh; do
     install -m755 "$f" "$LIBDIR/$(basename "$f")"
 done
+install -m755 runebar.sh "$RUNEDIR/runebar.sh"
 
 if [[ ! -f /etc/cleric.conf ]]; then
     install -m644 cleric.conf.example /etc/cleric.conf
@@ -22,4 +24,5 @@ fi
 
 echo "installed: $BIN"
 echo "spells:    $LIBDIR"
+echo "runes:     $RUNEDIR/runebar.sh"
 echo "run 'cleric --list' to verify."
